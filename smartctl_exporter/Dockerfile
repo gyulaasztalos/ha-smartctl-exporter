@@ -34,7 +34,7 @@ COPY rootfs /
 
 # The Supervisor restarts the app when this fails (the replacement for watchdog)
 HEALTHCHECK --interval=60s --timeout=10s --start-period=30s --retries=3 \
-    CMD curl -fsS -o /dev/null http://127.0.0.1:9633/ || exit 1
+    CMD ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9633/"]
 
 LABEL \
     org.opencontainers.image.title="Home Assistant App: smartctl exporter" \
