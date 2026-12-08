@@ -1,0 +1,62 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "timezone": "Europe/Budapest",
+  "automergeSchedule": [
+    "after 5am and before 4pm every weekday",
+    "every weekend"
+  ],
+  "platformAutomerge": false,
+  "rebaseWhen": "conflicted",
+  "enabledManagers": [
+    "custom.regex",
+    "dockerfile",
+    "github-actions"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The bundled smartctl_exporter; the Release workflow turns its version into the app version",
+      "managerFilePatterns": [
+        "/^smartctl_exporter/Dockerfile$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\nARG SMARTCTL_EXPORTER_VERSION=(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Minor, patch, pin and digest updates merge themselves once Lint and Build pass; majors stay PR-only",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Bundle GitHub Actions updates into one PR that merges itself, majors included",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "action"
+      ],
+      "groupName": "GitHub Actions",
+      "automerge": true
+    },
+    {
+      "description": "Commit subjects end up in the app changelog, so name the exporter plainly",
+      "matchDepNames": [
+        "prometheus-community/smartctl_exporter"
+      ],
+      "commitMessageTopic": "smartctl_exporter"
+    }
+  ]
+}

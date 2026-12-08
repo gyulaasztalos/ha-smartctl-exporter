@@ -1,0 +1,34 @@
+# https://developers.home-assistant.io/docs/apps/configuration
+# version is written by the Release workflow; it mirrors the bundled
+# smartctl_exporter version, plus a fourth number for app-only releases
+# (0.15.0, 0.15.0.1, ...). Do not edit it by hand.
+name: smartctl exporter
+version: "0.15.0"
+slug: smartctl_exporter
+description: Prometheus exporter for the S.M.A.R.T. health of your disks
+url: "https://github.com/gyulaasztalos/ha-smartctl-exporter/tree/main/smartctl_exporter"
+image: "ghcr.io/gyulaasztalos/ha-smartctl-exporter"
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: services
+webui: "http://[HOST]:[PORT:9633]/"
+ports:
+  9633/tcp: 9633
+ports_description:
+  9633/tcp: Prometheus metrics endpoint
+# smartctl sends NVMe admin commands (SYS_ADMIN) and SCSI/ATA pass-through
+# commands (SYS_RAWIO). Disks are granted one by one through the devices option.
+privileged:
+  - SYS_ADMIN
+  - SYS_RAWIO
+options:
+  devices: []
+  interval: 60s
+  log_level: info
+schema:
+  devices:
+    - device
+  interval: "match(^[1-9][0-9]*[smh]$)"
+  log_level: list(debug|info|warn|error)

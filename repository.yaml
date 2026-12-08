@@ -1,0 +1,4 @@
+# https://developers.home-assistant.io/docs/apps/repository
+name: smartctl exporter for Home Assistant
+url: "https://github.com/gyulaasztalos/ha-smartctl-exporter"
+maintainer: Gyula Asztalos

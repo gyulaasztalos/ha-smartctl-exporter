@@ -1,0 +1,216 @@
+name: Release
+# Publishes a new app version whenever main changes what users run: the
+# Dockerfile (a new exporter or base image), the s6 scripts, the AppArmor
+# profile or config.yaml. Docs (README, DOCS, CHANGELOG) are read straight from
+# the repository by Home Assistant, so they release nothing.
+#
+# Version rule: the app version is the bundled smartctl_exporter version
+# (ARG SMARTCTL_EXPORTER_VERSION in the Dockerfile). A release with an
+# unchanged exporter adds or bumps a fourth number: 0.15.0 -> 0.15.0.1.
+#
+# Order matters: Home Assistant offers an update as soon as config.yaml on main
+# shows a new version, so the images are published first and config.yaml,
+# CHANGELOG.md, the tag and the GitHub release follow.
+#
+# The release commit and tag are pushed with GITHUB_TOKEN, which starts no
+# other workflow, so this one does not run again on its own commit.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "smartctl_exporter/Dockerfile"
+      - "smartctl_exporter/rootfs/**"
+      - "smartctl_exporter/apparmor.txt"
+      - "smartctl_exporter/config.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One release at a time, in push order
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  APP: smartctl_exporter
+
+jobs:
+  version:
+    name: Work out the version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      previous: ${{ steps.version.outputs.previous }}
+    steps:
+      - name: Check out the pushed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Only lint-clean commits are released
+      - name: Wait for Lint on this commit
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUN_ID=""
+          # Lint starts together with this run; give it time to register
+          for ATTEMPT in 1 2 3 4 5 6 7 8 9 10 11 12
+          do
+            RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --commit "${GITHUB_SHA}" \
+              --workflow Lint --event push --json databaseId --jq '.[0].databaseId // empty')"
+            if [[ -n "${RUN_ID}" ]]
+            then
+              break
+            fi
+            sleep 10
+          done
+          if [[ -z "${RUN_ID}" ]]
+          then
+            echo "::error::No Lint run found for ${GITHUB_SHA}"
+            exit 1
+          fi
+          gh run watch "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" --exit-status > /dev/null
+
+      - name: Work out the version
+        id: version
+        run: |
+          EXPORTER="$(sed -n 's/^ARG SMARTCTL_EXPORTER_VERSION=//p' "${APP}/Dockerfile")"
+          CURRENT="$(sed -n 's/^version: "\(.*\)"$/\1/p' "${APP}/config.yaml")"
+          if [[ ! "${EXPORTER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          then
+            echo "::error::Cannot read SMARTCTL_EXPORTER_VERSION from the Dockerfile ('${EXPORTER}')"
+            exit 1
+          fi
+          if [[ ! "${CURRENT}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          then
+            echo "::error::Cannot read version from config.yaml ('${CURRENT}')"
+            exit 1
+          fi
+
+          # The first three numbers of the app version are the exporter version
+          CURRENT_BASE="$(echo "${CURRENT}" | cut -d. -f1-3)"
+          CURRENT_SUFFIX="$(echo "${CURRENT}" | cut -s -d. -f4)"
+
+          if ! git rev-parse -q --verify "refs/tags/v${CURRENT}" > /dev/null
+          then
+            # Not released yet: the first release, or a version set by hand
+            if [[ "${CURRENT_BASE}" != "${EXPORTER}" ]]
+            then
+              echo "::error::config.yaml has ${CURRENT}, but the Dockerfile bundles exporter ${EXPORTER}"
+              exit 1
+            fi
+            VERSION="${CURRENT}"
+          elif [[ "${CURRENT_BASE}" != "${EXPORTER}" ]]
+          then
+            # A new exporter
+            VERSION="${EXPORTER}"
+          else
+            # Same exporter, app-only change
+            VERSION="${EXPORTER}.$(( ${CURRENT_SUFFIX:-0} + 1 ))"
+          fi
+
+          PREVIOUS="$(git tag --list 'v*' --sort=-creatordate | head -n 1)"
+          echo "Releasing ${VERSION} (config.yaml has ${CURRENT}, previous tag: ${PREVIOUS:-none})"
+          {
+            echo "version=${VERSION}"
+            echo "previous=${PREVIOUS}"
+          } >> "${GITHUB_OUTPUT}"
+
+  build:
+    name: Publish images
+    needs: version
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/build.yaml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      publish: true
+    secrets: inherit
+
+  release:
+    name: Release
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PREVIOUS: ${{ needs.version.outputs.previous }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out the pushed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Set the version and changelog
+        run: |
+          sed -i "s/^version: \".*\"$/version: \"${VERSION}\"/" "${APP}/config.yaml"
+
+          CHANGELOG="${APP}/CHANGELOG.md"
+          if ! grep -qx "## ${VERSION}" "${CHANGELOG}"
+          then
+            ENTRY="$(mktemp)"
+            {
+              echo "## ${VERSION}"
+              echo
+              EXPORTER="$(sed -n 's/^ARG SMARTCTL_EXPORTER_VERSION=//p' "${APP}/Dockerfile")"
+              PREVIOUS_EXPORTER=""
+              if [[ -n "${PREVIOUS}" ]]
+              then
+                PREVIOUS_EXPORTER="$(git show "${PREVIOUS}:${APP}/Dockerfile" | sed -n 's/^ARG SMARTCTL_EXPORTER_VERSION=//p')"
+              fi
+              if [[ "${EXPORTER}" != "${PREVIOUS_EXPORTER}" ]]
+              then
+                echo "- smartctl_exporter ${EXPORTER} ([release notes](https://github.com/prometheus-community/smartctl_exporter/releases/tag/v${EXPORTER}))"
+              fi
+              # Subjects of the app changes since the last release
+              RANGE="HEAD"
+              if [[ -n "${PREVIOUS}" ]]
+              then
+                RANGE="${PREVIOUS}..HEAD"
+              fi
+              git log --no-merges --format='- %s' "${RANGE}" -- \
+                "${APP}/Dockerfile" "${APP}/rootfs" "${APP}/apparmor.txt" "${APP}/config.yaml"
+              echo
+            } > "${ENTRY}"
+            # New entry right under the "# Changelog" heading
+            awk -v ENTRY="${ENTRY}" 'NR == 1 { print; print ""; while ((getline LINE < ENTRY) > 0) print LINE; next } NR == 2 && $0 == "" { next } { print }' \
+              "${CHANGELOG}" > "${CHANGELOG}.new"
+            mv "${CHANGELOG}.new" "${CHANGELOG}"
+          fi
+
+          git diff --stat
+
+      - name: Commit, tag and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet
+          then
+            git commit -am "Release ${VERSION}"
+          fi
+          # main may have moved on while the images were built
+          git pull --rebase origin main
+          git tag "v${VERSION}"
+          git push origin HEAD:main
+          git push origin "v${VERSION}"
+
+      - name: Publish the GitHub release
+        run: |
+          NOTES="$(mktemp)"
+          # This version's changelog section, without its heading
+          awk -v HEADING="## ${VERSION}" '$0 == HEADING { FOUND = 1; next } FOUND && /^## / { exit } FOUND { print }' \
+            "${APP}/CHANGELOG.md" > "${NOTES}"
+          gh release create "v${VERSION}" --title "${VERSION}" --notes-file "${NOTES}" --verify-tag

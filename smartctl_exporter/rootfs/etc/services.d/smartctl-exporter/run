@@ -1,0 +1,27 @@
+#!/usr/bin/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Start smartctl_exporter for the disks picked in the app options
+# ==============================================================================
+
+declare -a ARGS=(
+    "--web.listen-address=:9633"
+    "--smartctl.path=/usr/sbin/smartctl"
+    "--smartctl.interval=$(bashio::config 'interval')"
+    "--log.level=$(bashio::config 'log_level')"
+)
+
+# The Supervisor only grants the app the disks picked here, so scanning would
+# find nothing: insist on at least one.
+if ! bashio::config.has_value 'devices'
+then
+    bashio::exit.nok "No disk picked: choose at least one under Devices in the app configuration."
+fi
+
+for DEVICE in $(bashio::config 'devices')
+do
+    bashio::log.info "Monitoring ${DEVICE}"
+    ARGS+=("--smartctl.device=${DEVICE}")
+done
+
+exec /usr/local/bin/smartctl_exporter "${ARGS[@]}"

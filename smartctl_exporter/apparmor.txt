@@ -1,0 +1,76 @@
+#include <tunables/global>
+
+profile smartctl_exporter flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # Capabilities
+  file,
+  signal (send) set=(kill,term,int,hup,cont),
+
+  # The Dockerfile HEALTHCHECK runs curl against the exporter
+  network inet stream,
+  network inet6 stream,
+
+  # S6-Overlay
+  /init ix,
+  /bin/** ix,
+  /usr/bin/** ix,
+  /run/{s6,s6-rc*,service}/** ix,
+  /package/** ix,
+  /command/** ix,
+  /etc/services.d/** rwix,
+  /etc/cont-init.d/** rwix,
+  /etc/cont-finish.d/** rwix,
+  /run/{,**} rwk,
+  /dev/tty rw,
+
+  # Bashio
+  /usr/lib/bashio/** ix,
+  /tmp/** rwk,
+
+  # Access to options.json and other files within your app
+  /data/** rw,
+
+  # Start new profile for the exporter
+  /usr/local/bin/smartctl_exporter cx -> smartctl_exporter,
+
+  profile smartctl_exporter flags=(attach_disconnected,mediate_deleted) {
+    #include <abstractions/base>
+
+    # Receive signals from S6-Overlay
+    signal (receive) peer=*_smartctl_exporter,
+
+    # The metrics endpoint
+    network inet stream,
+    network inet6 stream,
+
+    # smartctl: NVMe admin commands and SCSI/ATA pass-through
+    capability sys_admin,
+    capability sys_rawio,
+
+    /usr/local/bin/smartctl_exporter rm,
+    /usr/sbin/smartctl rix,
+
+    # The disks the Supervisor granted (NVMe controllers and namespaces,
+    # SCSI/SATA disks and their generic devices)
+    /dev/nvme* rw,
+    /dev/ng* rw,
+    /dev/sd* rw,
+    /dev/sg* rw,
+    /dev/ r,
+
+    # smartctl's drive database and device information
+    /usr/share/smartmontools/** r,
+    /var/lib/smartmontools/** r,
+    /etc/smartmontools/** r,
+    /etc/smartd.conf r,
+    /sys/** r,
+    /proc/** r,
+
+    # User and host lookups of the Go runtime
+    /etc/hosts r,
+    /etc/nsswitch.conf r,
+    /etc/passwd r,
+    /etc/group r,
+  }
+}

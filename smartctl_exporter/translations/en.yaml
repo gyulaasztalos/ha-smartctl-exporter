@@ -1,0 +1,16 @@
+configuration:
+  devices:
+    name: Devices
+    description: >-
+      The disks to monitor. For NVMe drives pick the controller (/dev/nvme0),
+      for SATA/SAS disks the disk itself (/dev/sda). Home Assistant does not
+      hand out the block device of the disk it runs from; for an NVMe system
+      disk the controller still works.
+  interval:
+    name: Poll interval
+    description: How often smartctl reads the disks, for example 60s, 5m or 1h.
+  log_level:
+    name: Log level
+    description: How much the exporter logs.
+network:
+  9633/tcp: Prometheus metrics endpoint

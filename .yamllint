@@ -1,0 +1,11 @@
+extends: default
+rules:
+  document-start: disable
+  # Renovate pins actions as "@<sha> # vX", with a single space
+  comments:
+    min-spaces-from-content: 1
+  line-length:
+    max: 160
+  truthy:
+    allowed-values: ["true", "false"]
+    check-keys: false
