@@ -60,6 +60,17 @@ jobs:
           CONFIG_VERSION: ${{ steps.info.outputs.version }}
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
+          # The info helper returns the YAML values with their quotes
+          unquote() {
+            local VALUE="${1}"
+            VALUE="${VALUE#\"}"
+            echo "${VALUE%\"}"
+          }
+          IMAGE="$(unquote "${IMAGE}")"
+          NAME="$(unquote "${NAME}")"
+          DESCRIPTION="$(unquote "${DESCRIPTION}")"
+          URL="$(unquote "${URL}")"
+          CONFIG_VERSION="$(unquote "${CONFIG_VERSION}")"
           {
             echo "image_name=${IMAGE##*/}"
             echo "registry_prefix=${IMAGE%/*}"
